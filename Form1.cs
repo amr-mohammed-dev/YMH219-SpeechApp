@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Speech.Recognition;
 using System.Speech.Synthesis;
 
 namespace YMH219_SpeechApp
@@ -18,6 +20,8 @@ namespace YMH219_SpeechApp
         Button btnTanimaTemizle = new Button();
 
         SpeechSynthesizer? sentezleyici;
+        SpeechRecognitionEngine? tanimaMotoru;
+        bool dinliyor = false;
 
         public Form1()
         {
@@ -26,7 +30,11 @@ namespace YMH219_SpeechApp
             SentezleyiciyiHazirla();
             DurumYaz("Hazır");
 
-            FormClosing += (s, e) => sentezleyici?.Dispose();
+            FormClosing += (s, e) =>
+            {
+                sentezleyici?.Dispose();
+                TanimayiKapat();
+            };
         }
 
         private void Form1_Load(object? sender, EventArgs e)
@@ -106,9 +114,11 @@ namespace YMH219_SpeechApp
             btnOkumayiDurdur.Click += BtnOkumayiDurdur_Click;
             btnMetinTemizle.Click += (s, e) => rtbMetin.Clear();
 
-            btnDinle.Click += (s, e) => DurumYaz("Dinleme sonraki adımda eklenecek");
-            btnDinlemeyiDurdur.Click += (s, e) => DurumYaz("Dinlemeyi durdurma sonraki adımda eklenecek");
+            btnDinle.Click += BtnDinle_Click;
+            btnDinlemeyiDurdur.Click += BtnDinlemeyiDurdur_Click;
             btnTanimaTemizle.Click += (s, e) => rtbTanima.Clear();
+
+            btnDinlemeyiDurdur.Enabled = false;
         }
 
         private void SentezleyiciyiHazirla()
@@ -228,6 +238,98 @@ namespace YMH219_SpeechApp
                 DurumYaz("Okuma durduruldu", Color.Red);
             else
                 DurumYaz("Okuma tamamlandı", Color.DarkGreen);
+        }
+
+        private void BtnDinle_Click(object? sender, EventArgs e)
+        {
+            if (dinliyor)
+                return;
+
+            try
+            {
+                if (SpeechRecognitionEngine.InstalledRecognizers().Count == 0)
+                {
+                    MessageBox.Show("Bilgisayarda yüklü bir konuşma tanıma dili bulunamadı.\n" +
+                        "Windows Ayarları > Zaman ve Dil > Konuşma bölümünden bir dil ekleyin.");
+                    DurumYaz("Tanıma dili yok", Color.Red);
+                    return;
+                }
+
+                RecognizerInfo? secilen = null;
+                foreach (RecognizerInfo bilgi in SpeechRecognitionEngine.InstalledRecognizers())
+                {
+                    if (bilgi.Culture.TwoLetterISOLanguageName == "tr")
+                    {
+                        secilen = bilgi;
+                        break;
+                    }
+                }
+
+                if (secilen == null)
+                    secilen = SpeechRecognitionEngine.InstalledRecognizers()[0];
+
+                tanimaMotoru = new SpeechRecognitionEngine(secilen);
+                tanimaMotoru.LoadGrammar(new DictationGrammar());
+                tanimaMotoru.SetInputToDefaultAudioDevice();
+                tanimaMotoru.SpeechRecognized += TanimaMotoru_SpeechRecognized;
+                tanimaMotoru.RecognizeAsync(RecognizeMode.Multiple);
+
+                dinliyor = true;
+                btnDinle.Enabled = false;
+                btnDinlemeyiDurdur.Enabled = true;
+                DurumYaz("Dinleniyor (" + secilen.Culture.Name + ")...", Color.Green);
+            }
+            catch (InvalidOperationException ex)
+            {
+                TanimayiKapat();
+                MessageBox.Show("Mikrofona erişilemedi. Mikrofonun takılı ve açık olduğundan emin olun.\n\n" + ex.Message);
+                DurumYaz("Mikrofon hatası", Color.Red);
+            }
+            catch (Exception ex)
+            {
+                TanimayiKapat();
+                MessageBox.Show("Konuşma tanıma başlatılamadı.\n\n" + ex.Message);
+                DurumYaz("Tanıma hatası", Color.Red);
+            }
+        }
+
+        private void TanimaMotoru_SpeechRecognized(object? sender, SpeechRecognizedEventArgs e)
+        {
+            if (IsDisposed)
+                return;
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => TanimaMotoru_SpeechRecognized(sender, e)));
+                return;
+            }
+
+            string zaman = DateTime.Now.ToString("HH:mm:ss");
+            rtbTanima.AppendText("[" + zaman + "] " + e.Result.Text + Environment.NewLine);
+        }
+
+        private void BtnDinlemeyiDurdur_Click(object? sender, EventArgs e)
+        {
+            TanimayiKapat();
+            DurumYaz("Dinleme durduruldu", Color.Red);
+        }
+
+        private void TanimayiKapat()
+        {
+            dinliyor = false;
+
+            if (tanimaMotoru != null)
+            {
+                try { tanimaMotoru.RecognizeAsyncCancel(); } catch (Exception) { }
+                try { tanimaMotoru.Dispose(); } catch (Exception) { }
+                tanimaMotoru = null;
+            }
+
+            if (!IsDisposed)
+            {
+                btnDinle.Enabled = true;
+                btnDinlemeyiDurdur.Enabled = false;
+            }
         }
     }
 }
