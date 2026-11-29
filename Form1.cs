@@ -1,3 +1,5 @@
+using System.Speech.Synthesis;
+
 namespace YMH219_SpeechApp
 {
     public partial class Form1 : Form
@@ -15,11 +17,16 @@ namespace YMH219_SpeechApp
         Button btnDinlemeyiDurdur = new Button();
         Button btnTanimaTemizle = new Button();
 
+        SpeechSynthesizer? sentezleyici;
+
         public Form1()
         {
             InitializeComponent();
             ArayuzuOlustur();
+            SentezleyiciyiHazirla();
             DurumYaz("Hazır");
+
+            FormClosing += (s, e) => sentezleyici?.Dispose();
         }
 
         private void Form1_Load(object? sender, EventArgs e)
@@ -36,9 +43,10 @@ namespace YMH219_SpeechApp
             return b;
         }
 
-        private void DurumYaz(string metin)
+        private void DurumYaz(string metin, Color? renk = null)
         {
             lblDurum.Text = "Durum: " + metin;
+            lblDurum.ForeColor = renk ?? Color.Black;
         }
 
         private void ArayuzuOlustur()
@@ -93,14 +101,133 @@ namespace YMH219_SpeechApp
             Controls.Add(gbOkuma);
             Controls.Add(gbTanima);
 
-            btnOku.Click += (s, e) => DurumYaz("Okuma sonraki adımda eklenecek");
-            btnDuraklat.Click += (s, e) => DurumYaz("Duraklatma sonraki adımda eklenecek");
-            btnOkumayiDurdur.Click += (s, e) => DurumYaz("Durdurma sonraki adımda eklenecek");
+            btnOku.Click += BtnOku_Click;
+            btnDuraklat.Click += BtnDuraklat_Click;
+            btnOkumayiDurdur.Click += BtnOkumayiDurdur_Click;
             btnMetinTemizle.Click += (s, e) => rtbMetin.Clear();
 
             btnDinle.Click += (s, e) => DurumYaz("Dinleme sonraki adımda eklenecek");
             btnDinlemeyiDurdur.Click += (s, e) => DurumYaz("Dinlemeyi durdurma sonraki adımda eklenecek");
             btnTanimaTemizle.Click += (s, e) => rtbTanima.Clear();
+        }
+
+        private void SentezleyiciyiHazirla()
+        {
+            try
+            {
+                sentezleyici = new SpeechSynthesizer();
+                sentezleyici.SetOutputToDefaultAudioDevice();
+                sentezleyici.SpeakCompleted += Sentezleyici_SpeakCompleted;
+
+                foreach (InstalledVoice ses in sentezleyici.GetInstalledVoices())
+                {
+                    if (ses.VoiceInfo.Culture.TwoLetterISOLanguageName == "tr")
+                    {
+                        sentezleyici.SelectVoice(ses.VoiceInfo.Name);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                sentezleyici = null;
+                MessageBox.Show("Ses sentezleyici başlatılamadı. Ses aygıtınızı kontrol edin.\n\n" + ex.Message);
+            }
+        }
+
+        private void BtnOku_Click(object? sender, EventArgs e)
+        {
+            if (sentezleyici == null)
+            {
+                MessageBox.Show("Ses sentezleyici kullanılamıyor.");
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(rtbMetin.Text))
+            {
+                MessageBox.Show("Okunacak metin yok! Lütfen bir metin yazın.");
+                return;
+            }
+
+            if (sentezleyici.State != SynthesizerState.Ready)
+            {
+                DurumYaz("Zaten okunuyor...", Color.DarkOrange);
+                return;
+            }
+
+            try
+            {
+                sentezleyici.SpeakAsync(rtbMetin.Text);
+                DurumYaz("Okunuyor...", Color.Green);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Okuma hatası: " + ex.Message);
+                DurumYaz("Hata", Color.Red);
+            }
+        }
+
+        private void BtnDuraklat_Click(object? sender, EventArgs e)
+        {
+            if (sentezleyici == null)
+                return;
+
+            try
+            {
+                if (sentezleyici.State == SynthesizerState.Speaking)
+                {
+                    sentezleyici.Pause();
+                    btnDuraklat.Text = "Devam Et";
+                    DurumYaz("Duraklatıldı", Color.DarkOrange);
+                }
+                else if (sentezleyici.State == SynthesizerState.Paused)
+                {
+                    sentezleyici.Resume();
+                    btnDuraklat.Text = "Duraklat";
+                    DurumYaz("Okunuyor...", Color.Green);
+                }
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Duraklatma hatası: " + ex.Message);
+            }
+        }
+
+        private void BtnOkumayiDurdur_Click(object? sender, EventArgs e)
+        {
+            if (sentezleyici == null)
+                return;
+
+            try
+            {
+                if (sentezleyici.State == SynthesizerState.Paused)
+                    sentezleyici.Resume();
+
+                sentezleyici.SpeakAsyncCancelAll();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Durdurma hatası: " + ex.Message);
+            }
+        }
+
+        private void Sentezleyici_SpeakCompleted(object? sender, SpeakCompletedEventArgs e)
+        {
+            if (IsDisposed)
+                return;
+
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action(() => Sentezleyici_SpeakCompleted(sender, e)));
+                return;
+            }
+
+            btnDuraklat.Text = "Duraklat";
+
+            if (e.Cancelled)
+                DurumYaz("Okuma durduruldu", Color.Red);
+            else
+                DurumYaz("Okuma tamamlandı", Color.DarkGreen);
         }
     }
 }
